@@ -13,6 +13,23 @@
   const V = { w: 0, h: 0, sw: 0, sh: 0, cw: 0, ch: 0, mobile: false };
   let dirty = true;
 
+  // view-switch transition: the centre tile resizes, everything else fades in
+  const T = {
+    p: 1, e: 1, t0: 0, from: { w: 0, h: 0 },
+    start(w, h) { this.from = { w, h }; this.p = 0; this.e = 0; this.t0 = performance.now(); },
+    tick(now) {
+      if (this.p >= 1) return false;
+      this.p = clamp((now - this.t0) / 850, 0, 1); const p = this.p;
+      this.e = p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      return true;
+    },
+    size(centre, W, H) {
+      if (this.p >= 1) return { w: W, h: H, op: 1 };
+      if (centre) return { w: this.from.w + (W - this.from.w) * this.e, h: this.from.h + (H - this.from.h) * this.e, op: 1 };
+      return { w: W, h: H, op: clamp((this.e - .3) / .7, 0, 1) };
+    }
+  };
+
   /* ------------------------------------------------------------------
    * Placeholder art (deterministic, so every project keeps its look).
    * Replaced automatically when a project provides `images` in data.js.
@@ -101,7 +118,7 @@
     down(e) {
       if (e.button > 0) return;
       this.drag = { id: e.pointerId, px: e.clientX, py: e.clientY, t: e.timeStamp, lt: e.timeStamp, moved: 0, target: e.target, vx: 0, vy: 0 };
-      this.vx = this.vy = 0;
+      this.vx = this.vy = 0; this.goal = null;
       try { this.el.setPointerCapture(e.pointerId); } catch (_) {}
       landing.classList.add('is-grabbing');
       cursor.mode('closed');
@@ -132,10 +149,15 @@
         const dom = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
         if (this.hx) this.x += dom * k; else this.y += dom * k;
       }
-      this.vx = this.vy = 0; this.lastWheel = performance.now(); dirty = true;
+      this.vx = this.vy = 0; this.goal = null; this.lastWheel = performance.now(); dirty = true;
     }
     update(dt) {
       if (this.drag) return;
+      if (this.goal != null) {              // programmatic glide (detail slider)
+        const diff = this.goal - this.x;
+        if (Math.abs(diff) < .3) { this.x = this.goal; this.goal = null; } else this.x += diff * (1 - Math.exp(-dt * 8));
+        this.vx = 0; dirty = true; return;
+      }
       const [sx, sy] = this.step();
       const idle = performance.now() - this.lastWheel > 130;
       let moving = false;
@@ -175,16 +197,17 @@
       if (!n) {
         n = document.createElement('div'); n.className = 'tile';
         const img = new Image(); img.alt = ''; img.draggable = false; img.src = coverOf(items()[idx]);
-        n.appendChild(img); n.dataset.i = idx; n._f = ''; n._w = 0;
+        n.appendChild(img); n.dataset.i = idx; n._f = ''; n._w = 0; n._o = 1;
         this.el.appendChild(n); this.nodes.set(key, n);
       }
       return n;
     }
-    place(n, w, h, tx, ty, s, gray, bright) {
+    place(n, w, h, tx, ty, s, gray, bright, op = 1) {
       if (n._w !== w || n._h !== h) { n.style.width = w + 'px'; n.style.height = h + 'px'; n._w = w; n._h = h; }
       n.style.transform = `translate3d(${tx.toFixed(1)}px,${ty.toFixed(1)}px,0) scale(${s.toFixed(4)})`;
       const f = `grayscale(${gray.toFixed(2)}) brightness(${bright.toFixed(2)})`;
       if (f !== n._f) { n.style.filter = f; n._f = f; }
+      if (op !== n._o) { n.style.opacity = op; n._o = op; }
     }
     sweep(seen) { for (const [k, n] of this.nodes) if (!seen.has(k)) { n.remove(); this.nodes.delete(k); } }
     clear() { this.nodes.forEach(n => n.remove()); this.nodes.clear(); }
@@ -196,17 +219,15 @@
     activeIndex() { return mod(Math.round(this.pan.x / V.sw), items().length); }
     centerOn(i) { this.pan.x = i * V.sw; this.pan.vx = 0; this.clear(); }
     render() {
-      const n = items().length, W = V.sw, H = V.sh, x = this.pan.x, half = V.w / 2 + W, lens = state.lens;
-      const seen = new Set();
+      const n = items().length, W = V.sw, H = V.sh, x = this.pan.x, half = V.w / 2 + W;
+      const seen = new Set(), cs = Math.round(x / W);
       const s0 = Math.floor((x - half) / W), s1 = Math.ceil((x + half) / W);
       for (let s = s0; s <= s1; s++) {
         const d = s * W - x;
         const node = this.tile('s' + s, mod(s, n)); seen.add('s' + s);
         const c = clamp(1 - Math.abs(d) / W, 0, 1);
-        const u = d / (V.w / 2);
-        const sc = Math.max(.35, 1 - lens * .5 * u * u);
-        const dx = d * (1 - lens * .22 * Math.abs(u));
-        this.place(node, W, H, V.w / 2 + dx - W / 2, (V.h - H) / 2, sc, 1 - c, .72 + .28 * c);
+        const m = T.size(s === cs, W, H);
+        this.place(node, m.w, m.h, V.w / 2 + d - m.w / 2, (V.h - m.h) / 2, 1, 1 - c, .72 + .28 * c, m.op);
       }
       this.sweep(seen);
       ui.scale(W, mod(V.w / 2 - x, W));
@@ -220,16 +241,14 @@
     centerOn(i) { this.pan.y = i * V.sh; this.pan.vy = 0; this.clear(); }
     render() {
       const n = items().length, W = V.sw, H = V.sh, y = this.pan.y, half = V.h / 2 + H;
-      const seen = new Set(), lens = state.lens;
+      const seen = new Set(), cs = Math.round(y / H);
       const s0 = Math.floor((y - half) / H), s1 = Math.ceil((y + half) / H);
       for (let s = s0; s <= s1; s++) {
         const d = s * H - y;
         const node = this.tile('s' + s, mod(s, n)); seen.add('s' + s);
         const c = clamp(1 - Math.abs(d) / H, 0, 1);
-        const u = d / (V.h / 2);
-        const sc = Math.max(.4, 1 - lens * .4 * u * u);
-        const dy = d * (1 - lens * .2 * Math.abs(u));
-        this.place(node, W, H, (V.w - W) / 2, V.h / 2 + dy - H / 2, sc, 1 - c * .7, .5 + .5 * c);
+        const m = T.size(s === cs, W, H);
+        this.place(node, m.w, m.h, (V.w - m.w) / 2, V.h / 2 + d - m.h / 2, 1, 1 - c * .7, .5 + .5 * c, m.op);
       }
       this.sweep(seen);
       ui.edgeY(H, mod(V.h / 2 - y, H));
@@ -243,7 +262,7 @@
     activeIndex() { return this.idx(Math.round(this.pan.x / V.cw), Math.round(this.pan.y / V.ch)); }
     centerOn(i) { this.pan.x = i * V.cw; this.pan.y = 0; this.pan.vx = this.pan.vy = 0; this.clear(); }
     render() {
-      const { x, y } = this.pan, cw = V.cw, ch = V.ch, lens = state.lens;
+      const { x, y } = this.pan, cw = V.cw, ch = V.ch;
       const c0 = Math.round(x / cw), r0 = Math.round(y / ch);
       const nc = Math.ceil(V.w / 2 / cw) + 1, nr = Math.ceil(V.h / 2 / ch) + 1;
       const seen = new Set();
@@ -251,9 +270,8 @@
         const key = c + ',' + r, dx = c * cw - x, dy = r * ch - y;
         const node = this.tile(key, this.idx(c, r)); seen.add(key);
         const dist = Math.hypot(dx / cw, dy / ch), col = clamp(1 - dist, 0, 1);
-        const u = Math.hypot(dx / (V.w / 2), dy / (V.h / 2));
-        const sc = Math.max(.3, 1 - lens * .45 * u * u), pull = 1 - lens * .25 * u;
-        this.place(node, cw, ch, V.w / 2 + dx * pull - cw / 2, V.h / 2 + dy * pull - ch / 2, sc, 1 - col, .4 + .6 * col);
+        const m = T.size(c === c0 && r === r0, cw, ch);
+        this.place(node, m.w, m.h, V.w / 2 + dx - m.w / 2, V.h / 2 + dy - m.h / 2, 1, 1 - col, .4 + .6 * col, m.op);
       }
       this.sweep(seen);
       ui.edgeXY(cw, ch, mod(V.w / 2 - x, cw), mod(V.h / 2 - y, ch));
@@ -315,6 +333,7 @@
   function setView(v, instant) {
     if (v === state.view && !instant) return;
     const from = views[state.view];
+    if (!instant) T.start(state.view === 'grid' ? V.cw : V.sw, state.view === 'grid' ? V.ch : V.sh);
     state.view = v;
     landing.classList.remove('view-slider', 'view-grid', 'view-list', 'chrome-slider', 'chrome-grid', 'chrome-list');
     landing.classList.add('view-' + v, 'chrome-' + v);
@@ -392,10 +411,41 @@
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 
   function setLabel(btn, text) { $$('[data-label]', btn).forEach(s => (s.textContent = text)); }
-  $('#sound').addEventListener('click', e => {
-    state.sound = !state.sound; e.currentTarget.setAttribute('aria-pressed', state.sound);
-    setLabel(e.currentTarget, `sound:[${state.sound ? 'on' : 'off'}]`); audio.unlock();
-  });
+  function toggleSound() {
+    state.sound = !state.sound; audio.unlock();
+    const txt = `sound:[${state.sound ? 'on' : 'off'}]`;
+    const b = $('#sound'); b.setAttribute('aria-pressed', state.sound); setLabel(b, txt);
+    const d = $('#dSound'); d.setAttribute('aria-pressed', state.sound); d.textContent = txt;
+  }
+  $('#sound').addEventListener('click', toggleSound);
+  $('#dSound').addEventListener('click', toggleSound);
+
+  // Fisheye: an SVG feDisplacementMap bulges the middle outward and squeezes the edges.
+  const lens = {
+    built: false,
+    f: $('#lensFilter'), img: $('#lensMap'), disp: $('#lensDisp'), S: 0,
+    build() {
+      const w = V.w, h = V.h, k = 4, cw = Math.ceil(w / k), ch = Math.ceil(h / k);
+      const a = .36, R = Math.hypot(w, h) / 2, S = a * R * .3849 * 2;
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      const x = c.getContext('2d'), im = x.createImageData(cw, ch), d = im.data;
+      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+        const px = (i + .5) * k - w / 2, py = (j + .5) * k - h / 2, r = Math.hypot(px, py) / R;
+        const f = -a * (1 - r * r), o = (j * cw + i) * 4;      // source sits closer to the centre => magnified middle
+        d[o] = clamp(127.5 + px * f / S * 255, 0, 255); d[o + 1] = clamp(127.5 + py * f / S * 255, 0, 255); d[o + 2] = 128; d[o + 3] = 255;
+      }
+      x.putImageData(im, 0, 0);
+      [this.f, this.img].forEach(e => { e.setAttribute('width', w); e.setAttribute('height', h); });
+      this.img.setAttribute('href', c.toDataURL('image/png'));
+      this.S = S; this.built = true;
+    },
+    apply(amount) {
+      if (amount > .001 && !this.built) this.build();
+      this.disp.setAttribute('scale', (this.S * amount).toFixed(1));
+      const f = amount > .001 ? 'url(#lensFilter)' : '';
+      Object.values(views).forEach(v => { if (v.el.style.filter !== f) v.el.style.filter = f; });
+    }
+  };
   $('#fisheye').addEventListener('click', e => {
     const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
     e.currentTarget.setAttribute('aria-pressed', on); state.lensTarget = on ? 1 : 0;
@@ -407,8 +457,9 @@
    * ---------------------------------------------------------------- */
   const cursor = (() => {
     const c = $('#cursor'), hint = $('#cursorHint'), fine = matchMedia('(hover:hover) and (pointer:fine)').matches;
-    let mode = 'open';
+    let mode = 'open', lightOn = false;
     const api = {
+      light(on) { lightOn = on; c.classList.toggle('on-light', on); },
       mode(m, text) { mode = m; c.dataset.mode = m; if (text) hint.textContent = text; else if (m !== 'point') hint.textContent = 'grab to drag'; },
     };
     if (!fine) return api;
@@ -417,9 +468,9 @@
     addEventListener('pointermove', e => {
       c.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; c.classList.add('is-on');
       if (landing.classList.contains('is-grabbing')) return;
-      const over = e.target.closest && e.target.closest('a,button:not(:disabled)');
+      const over = e.target.closest && e.target.closest('a,button:not(:disabled),[data-tap]');
       if (over) api.mode('point', 'pinch to click'); else api.mode('open');
-      c.classList.toggle('on-light', !!(e.target.closest && e.target.closest('.detail:not(.is-motion)')));
+      c.classList.toggle('on-light', lightOn && !!(e.target.closest && e.target.closest('.detail')));
     });
     document.addEventListener('pointerleave', () => c.classList.remove('is-on'));
     return api;
@@ -429,47 +480,102 @@
    * Project detail (stills strip / motion player)
    * ---------------------------------------------------------------- */
   const detail = $('#detail'), about = $('#about');
-  let pendingRect = null, pendingSrc = '', openSlug = null, clock = 0;
+  let openSlug = null, clock = 0, openTimer = 0;
 
   function openProject(i, tile) {
     const p = items()[i]; if (!p) return;
-    const r = tile.getBoundingClientRect();
-    pendingRect = r; pendingSrc = tile.querySelector('img').src;
     audio.shutter();
     location.hash = '#/project/' + encodeURIComponent(p.slug);
   }
 
-  function detailList() { return state.list.some(p => p.slug === openSlug) ? state.list : D.projects; }
+  
+  const dStrip = $('#dStrip'), dInner = $('#dInner'), dMarker = $('#dMarker'), dCur = $('#dCur');
+  let figs = [], nextLock = 0, zoomUntil = 0;
+
+  function mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  // Horizontal photo slider of the project page: free scroll, rubber band at both ends,
+  // and pushing past the end ("next project") opens the next project.
+  const OVER = 160;
+  class StripPan extends Pan {
+    constructor(el) { super(el, { axes: 'x', step: () => [1, 1], onTap: t => stripTap(t) }); this.block = 0; }
+    max() { return Math.max(0, dInner.offsetWidth - dStrip.clientWidth); }
+    wheel(e) {
+      e.preventDefault();
+      const now = performance.now(), max = this.max();
+      const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : 1) * 1.2;
+      this.vx = 0; this.lastWheel = now; dirty = true;
+      if (d > 0 && this.x < max && this.x + d >= max) { this.x = max; this.block = now + 450; return; }   // arrive at the end first
+      if (d > 0 && this.x >= max - .5) {
+        if (now < this.block) { this.block = Math.max(this.block, now + 200); return; }                  // swallow the tail of the flick
+        this.x += d;
+        if (this.x - max > OVER) { this.x = max; this.block = now + 1200; goNext(); }
+        return;
+      }
+      this.x = Math.max(0, this.x + d);
+    }
+    up(e, cancelled) {
+      const d = this.drag; super.up(e, cancelled);
+      if (d && !cancelled && this.x - this.max() > 120) { this.x = this.max(); goNext(); }
+    }
+    update(dt) {
+      if (this.drag) return;
+      const max = this.max(), idle = performance.now() - this.lastWheel > (this.x > max ? 550 : 150);   // hold the stretch a bit longer past the end
+      if (Math.abs(this.vx) > 1) {
+        const was = this.x; this.x += this.vx * dt; this.vx *= Math.exp(-dt * 3.2); dirty = true;
+        if (was <= max && this.x > max) { this.x = max; this.vx = 0; } else if (was >= 0 && this.x < 0) { this.x = 0; this.vx = 0; }
+      } else this.vx = 0;
+      if (idle) {                       // spring back from the rubber band
+        const t = this.x > max ? max : this.x < 0 ? 0 : null;
+        if (t !== null) { this.x += (t - this.x) * (1 - Math.exp(-dt * 10)); if (Math.abs(t - this.x) < .3) this.x = t; dirty = true; }
+      }
+    }
+  }
+  const strip = new StripPan(dStrip);
+
+  function stripTap(t) {
+    const e = t.closest && t.closest('.end-panel'); if (!e) return;
+    if (e.classList.contains('is-final')) { if (D.end && D.end.href) location.href = D.end.href; } else goNext();
+  }
+
+  function goNext() {
+    const now = performance.now(); if (now < nextLock || !openSlug) return;
+    const i = state.list.findIndex(p => p.slug === openSlug);
+    if (i < 0 || i >= state.list.length - 1) return;           // last project: nothing after it
+    nextLock = now + 1200; audio.shutter();
+    history.replaceState(null, '', '#/project/' + encodeURIComponent(state.list[i + 1].slug)); route();
+  }
+
+  function renderStrip() {
+    const max = strip.max(), x = strip.x;
+    const dx = x < 0 ? x * .35 : x > max ? max + (x - max) * .35 : x;      // rubber band
+    dInner.style.transform = `translate3d(${-dx}px,0,0)`;
+    dMarker.style.transform = `translateX(${(max > 0 ? clamp(dx / max, 0, 1) : 1) * (V.w - 16)}px)`;
+    let c = 0; for (const f of figs) if (f.offsetLeft - dx < V.w / 2) c++;
+    dCur.textContent = pad2(Math.max(1, c));
+  }
 
   function buildDetail(p) {
-    const list = detailList(), idx = list.indexOf(p);
+    const list = state.list, idx = list.indexOf(p), last = idx === list.length - 1;
     detail.classList.toggle('is-motion', p.type === 'motion');
-    $('#dIndex').textContent = pad2(idx + 1) + '.';
-    $('#dTitle').textContent = p.name;
-    $('#dInfo').innerHTML = `<span><b>client</b> ${p.client}</span><span><b>year</b> ${p.year}</span><span><b>${p.type}</b> ${p.count}</span><span><b>tag</b> ${p.tag}</span>`;
-    $('#dCount').textContent = `${pad2(idx + 1)} / ${pad2(list.length)}`;
-    const body = $('#dBody'); body.innerHTML = ''; clearInterval(clock);
+    cursor.light(p.type !== 'motion');
+    $('#dTitle').textContent = p.name; $('#dClient').textContent = p.client;
+    clearInterval(clock); dInner.innerHTML = ''; figs = [];
 
     if (p.type === 'stills') {
-      const strip = document.createElement('div'); strip.className = 'strip';
       const ratios = [2 / 3, 3 / 2, 4 / 5, 2 / 3, 1, 3 / 2, 4 / 5, 2 / 3];
       const n = (p.images && p.images.length) || +p.count || 8;
       for (let k = 0; k < n; k++) {
-        const fig = document.createElement('figure'); fig.style.animationDelay = (.25 + k * .07) + 's';
+        const fig = mk('figure'); fig.style.animationDelay = (.2 + k * .06) + 's';
         const img = new Image(); img.alt = ''; img.draggable = false;
         const ratio = ratios[(hash(p.slug) + k) % ratios.length];
-        fig.style.aspectRatio = ratio; fig.appendChild(img); strip.appendChild(fig);
-        if (p.images && p.images[k]) img.src = p.images[k];
+        fig.style.aspectRatio = ratio; fig.appendChild(img); dInner.appendChild(fig); figs.push(fig);
+        if (p.images && p.images[k]) { img.onload = () => { fig.style.aspectRatio = img.naturalWidth / img.naturalHeight; }; img.src = p.images[k]; }
         else setTimeout(() => { if (openSlug === p.slug) img.src = makeArt(p, k, Math.round(640 * ratio), 640); }, 120 + k * 60);
       }
-      strip.addEventListener('wheel', e => { e.preventDefault(); strip.scrollLeft += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY); }, { passive: false });
-      let sd = null;
-      strip.addEventListener('pointerdown', e => { sd = { x: e.clientX, l: strip.scrollLeft }; strip.setPointerCapture(e.pointerId); strip.classList.add('is-dragging'); });
-      strip.addEventListener('pointermove', e => { if (sd) strip.scrollLeft = sd.l - (e.clientX - sd.x); });
-      strip.addEventListener('pointerup', () => { sd = null; strip.classList.remove('is-dragging'); });
-      body.appendChild(strip);
     } else {
-      const stage = document.createElement('div'); stage.className = 'video-stage';
+      const fig = mk('figure', 'video-fig'), stage = mk('div', 'video-stage');
+      fig.style.animationDelay = '.2s';
       if (p.video) {
         stage.innerHTML = `<video src="${p.video}" poster="${coverOf(p)}" controls autoplay muted loop playsinline></video>`;
       } else {
@@ -479,27 +585,38 @@
         const tc = $('.tc', stage), [m, s] = String(total).split(':').map(Number), len = m * 60 + s; let t = 0;
         clock = setInterval(() => { t = (t + 1) % (len + 1); tc.textContent = `${pad2(Math.floor(t / 60))}:${pad2(t % 60)} / ${total}`; }, 1000);
       }
-      body.appendChild(stage);
+      fig.appendChild(stage); dInner.appendChild(fig); figs.push(fig);
     }
+
+    // end of the strip: "next project", or your own message on the last project
+    const end = mk('div', 'end-panel' + (last ? ' is-final' : ''));
+    if (last) {
+      const E = D.end || {};
+      end.append(mk('p', 'e-label', E.label || 'the end'), mk('p', 'e-title', E.title || 'thank you'), mk('p', 'e-sub', E.sub || ''));
+      if (E.href) end.querySelector('.e-title').dataset.tap = '1';
+    } else {
+      const nx = list[idx + 1], t = mk('p', 'e-title', nx.name); t.dataset.tap = '1';
+      end.append(mk('p', 'e-label', 'next project'), t, mk('p', 'e-sub', 'client: ' + nx.client));
+    }
+    dInner.appendChild(end);
+
+    $('#dTot').textContent = pad2(figs.length);
+    strip.x = 0; strip.vx = 0; strip.block = 0; snd.view = null; dirty = true;
   }
 
   function openDetail(slug) {
     const p = D.projects.find(x => x.slug === slug);
     if (!p) { location.hash = '#/'; return; }
+    if (!state.list.includes(p)) setFilter('all');
+    const wasOpen = !!openSlug;
     openSlug = slug; buildDetail(p);
     about.classList.remove('is-open');
-    const rect = pendingRect, src = pendingSrc; pendingRect = null;
-    if (rect) {
-      const ov = document.createElement('div');
-      Object.assign(ov.style, { position: 'fixed', zIndex: 60, overflow: 'hidden', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', transition: 'left .9s var(--ease-sheet), top .9s var(--ease-sheet), width .9s var(--ease-sheet), height .9s var(--ease-sheet), opacity .45s' });
-      ov.innerHTML = `<img src="${src}" style="width:100%;height:100%;object-fit:cover;display:block">`;
-      document.body.appendChild(ov); void ov.offsetWidth;
-      Object.assign(ov.style, { left: 0, top: 0, width: '100vw', height: '100vh' });
-      setTimeout(() => detail.classList.add('is-open'), 600);
-      setTimeout(() => { ov.style.opacity = 0; }, 950);
-      setTimeout(() => ov.remove(), 1500);
-    } else detail.classList.add('is-open');
     detail.setAttribute('aria-hidden', 'false');
+    if (wasOpen) return;
+    // landing fades out to black, then the project page fades in
+    landing.classList.add('is-leaving');
+    clearTimeout(openTimer);
+    openTimer = setTimeout(() => detail.classList.add('is-open'), 480);
   }
 
   function closeAll() {
@@ -508,6 +625,9 @@
       if (i >= 0) { state.active = i; views[state.view].centerOn(i); setActive(i); }
       openSlug = null; clearInterval(clock);
     }
+    clearTimeout(openTimer);
+    cursor.light(false); detail.classList.remove('is-zoom'); $('#dZoom').textContent = 'zoom:[off]';
+    landing.classList.remove('is-leaving');
     detail.classList.remove('is-open'); detail.setAttribute('aria-hidden', 'true');
     about.classList.remove('is-open'); about.setAttribute('aria-hidden', 'true');
     $('#navAbout').classList.remove('is-current');
@@ -515,7 +635,7 @@
   }
 
   function step(dir) {
-    const list = detailList(), i = list.findIndex(p => p.slug === openSlug);
+    const list = state.list, i = list.findIndex(p => p.slug === openSlug);
     const p = list[mod(i + dir, list.length)];
     history.replaceState(null, '', '#/project/' + encodeURIComponent(p.slug)); route();
   }
@@ -527,10 +647,10 @@
     else closeAll();
   }
 
-  $('#dClose').addEventListener('click', () => { location.hash = '#/'; });
+  $('#dZoom').addEventListener('click', e => {
+    const on = detail.classList.toggle('is-zoom'); e.currentTarget.textContent = `zoom:[${on ? 'on' : 'off'}]`; zoomUntil = performance.now() + 900;
+  });
   $('#aClose').addEventListener('click', () => { location.hash = '#/'; });
-  $('#dPrev').addEventListener('click', () => step(-1));
-  $('#dNext').addEventListener('click', () => step(1));
   addEventListener('hashchange', route);
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && (openSlug || about.classList.contains('is-open'))) location.hash = '#/';
@@ -572,25 +692,29 @@
     const dt = Math.min(.05, (now - last) / 1000); last = now;
     const cur = views[state.view];
     cur.pan.update(dt);
+    if (openSlug) strip.update(dt);
+    if (now < zoomUntil) dirty = true;
+    if (T.tick(now)) dirty = true;
     // distance counter: one tick per SOUND_STEP px moved (wheel, drag and inertia all count)
-    if (snd.view === state.view) {
-      snd.acc += Math.min(200, Math.abs(cur.pan.x - snd.x) + Math.abs(cur.pan.y - snd.y));
+    const mv = openSlug ? strip : cur.pan, key = openSlug ? 'detail' : state.view;
+    if (snd.view === key) {
+      snd.acc += Math.min(200, Math.abs(mv.x - snd.x) + Math.abs(mv.y - snd.y));
       while (snd.acc >= SOUND_STEP) { snd.acc -= SOUND_STEP; audio.tick(); }
     } else snd.acc = 0;
-    snd.view = state.view; snd.x = cur.pan.x; snd.y = cur.pan.y;
+    snd.view = key; snd.x = mv.x; snd.y = mv.y;
     if (Math.abs(state.lens - state.lensTarget) > .001) {
       state.lens += (state.lensTarget - state.lens) * (1 - Math.exp(-dt * 6)); dirty = true;
-      landing.style.setProperty('--lens-amount', state.lens.toFixed(3));
-    } else if (state.lens !== state.lensTarget) { state.lens = state.lensTarget; landing.style.setProperty('--lens-amount', state.lens); dirty = true; }
+      landing.style.setProperty('--lens-amount', state.lens.toFixed(3)); lens.apply(state.lens);
+    } else if (state.lens !== state.lensTarget) { state.lens = state.lensTarget; landing.style.setProperty('--lens-amount', state.lens); lens.apply(state.lens); dirty = true; }
     if (dirty) {
       dirty = false;
-      cur.render(); if (prevView) prevView.render();
+      cur.render(); if (prevView) prevView.render(); if (openSlug) renderStrip();
       const a = cur.activeIndex(); if (a !== state.active) setActive(a);
     }
     requestAnimationFrame(frame);
   }
 
-  addEventListener('resize', () => { metrics(); Object.values(views).forEach(v => v.nodes.forEach(n => (n._w = 0))); views[state.view].centerOn(state.active); });
+  addEventListener('resize', () => { metrics(); if (lens.built) lens.build(); Object.values(views).forEach(v => v.nodes.forEach(n => (n._w = 0))); views[state.view].centerOn(state.active); });
   document.fonts && document.fonts.ready.then(() => { placeToggleCaret(); placeNavCaret(); });
 
   metrics();

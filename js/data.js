@@ -14,6 +14,8 @@ window.REMY = {
   email: 'bookings@remyshoots.co.za',
   tagline: ['documenting emotion,', 'movement and meaning.'],
   clients: ['Under Armour', 'Nike', 'Netflix', 'Puma', 'Vans', 'Sony', 'Crocs', "Levi's", 'New Balance', 'Red Bull', 'Airbnb', 'Warner Music Group', 'Monster Energy', 'NBA', 'Vox Media', 'Aston Martin', 'Bloomberg', 'Adidas', 'Martell', 'Fujifilm'],
+  // Shown at the end of the LAST project (instead of "next project"). Write anything you like.
+  end: { label: 'the end', title: 'thank you', sub: 'say hello: bookings@remyshoots.co.za', href: 'mailto:bookings@remyshoots.co.za' },
   about: 'Multi-award winning Johannesburg production studio. Photography and film documenting emotion, movement and meaning — for brands and culture since 2016.',
   projects: [
     { slug: 'totalsports-womens-race',      name: "TotalSports Women's Race",      type: 'stills', tag: 'Events',    client: 'Totalsports',  count: 9,  year: 2025, hue: 355 },

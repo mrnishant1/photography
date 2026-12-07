@@ -11,6 +11,12 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <filter id="lensFilter" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="917" color-interpolation-filters="sRGB">
+    <feImage id="lensMap" x="0" y="0" width="1920" height="917" preserveAspectRatio="none" result="map"/>
+    <feDisplacementMap id="lensDisp" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</defs></svg>
 <div class="landing view-slider chrome-slider" id="landing">
 
   <!-- views -->
@@ -79,13 +85,7 @@
   <button type="button" class="sound-toggle roll" id="sound" aria-pressed="true"><span class="roll-inner"><span class="roll-face" data-label>sound:[on]</span><span class="roll-face" aria-hidden="true" data-label>sound:[on]</span></span></button>
   <div class="hand-control"><button type="button" class="hand-toggle" disabled title="Webcam hand-gestures are not part of this clone">gestures:[n/a]</button></div>
 
-  <!-- custom cursor -->
-  <div class="gesture-cursor" id="cursor" aria-hidden="true">
-    <img class="cursor-hand c-open" alt="" src="assets/icons/hand-open.svg">
-    <img class="cursor-hand c-closed" alt="" src="assets/icons/hand-closed.svg">
-    <img class="cursor-hand c-point" alt="" src="assets/icons/hand-point.svg">
-    <span class="cursor-hint" id="cursorHint">grab to drag</span>
-  </div>
+
 
   <!-- mobile menu -->
   <div class="mobile-menu" id="mobileMenu">
@@ -102,20 +102,21 @@
 <!-- project detail -->
 <section class="detail" id="detail" aria-hidden="true">
   <header class="detail-header">
-    <a href="#/" class="detail-logo">RS<sup>®</sup></a>
-    <div class="detail-title">
-      <p class="d-index" id="dIndex"></p>
-      <h1 id="dTitle"></h1>
-    </div>
-    <div class="detail-info" id="dInfo"></div>
-    <button class="detail-close roll" id="dClose" type="button"><span class="roll-inner"><span class="roll-face">close</span><span class="roll-face" aria-hidden="true">close</span></span></button>
+    <a href="#/" class="detail-logo">RS<sup>&reg;</sup></a>
+    <div class="detail-title"><h1 id="dTitle"></h1><p id="dClient"></p></div>
+    <nav class="detail-nav" aria-label="Project">
+      <a href="#/" class="roll"><span class="roll-inner"><span class="roll-face">works(21)</span><span class="roll-face" aria-hidden="true">works(21)</span></span></a>
+      <a href="#/about" class="roll"><span class="roll-inner"><span class="roll-face">About</span><span class="roll-face" aria-hidden="true">About</span></span></a>
+      <a href="mailto:bookings@remyshoots.co.za" class="roll"><span class="roll-inner"><span class="roll-face">contact</span><span class="roll-face" aria-hidden="true">contact</span></span></a>
+    </nav>
   </header>
-  <div class="detail-body" id="dBody"></div>
-  <footer class="detail-footer">
-    <button type="button" id="dPrev" class="roll"><span class="roll-inner"><span class="roll-face">&larr; prev</span><span class="roll-face" aria-hidden="true">&larr; prev</span></span></button>
-    <p id="dCount"></p>
-    <button type="button" id="dNext" class="roll"><span class="roll-inner"><span class="roll-face">next &rarr;</span><span class="roll-face" aria-hidden="true">next &rarr;</span></span></button>
-  </footer>
+  <div class="detail-strip" id="dStrip"><div class="strip-inner" id="dInner"></div></div>
+  <div class="detail-ticker" id="dTicker"><i id="dMarker"></i></div>
+  <div class="detail-foot">
+    <button type="button" id="dZoom">zoom:[off]</button>
+    <div class="d-count"><span id="dCur">01</span><span class="d-line"></span><span id="dTot">01</span></div>
+    <div class="d-right"><button type="button" id="dSound" aria-pressed="true">sound:[on]</button><span>gestures:[n/a]</span></div>
+  </div>
 </section>
 
 <!-- about -->
@@ -130,6 +131,14 @@
     <a class="about-mail" id="aboutMail"></a>
   </div>
 </section>
+
+  <!-- custom cursor -->
+  <div class="gesture-cursor" id="cursor" aria-hidden="true">
+    <img class="cursor-hand c-open" alt="" src="assets/icons/hand-open.svg">
+    <img class="cursor-hand c-closed" alt="" src="assets/icons/hand-closed.svg">
+    <img class="cursor-hand c-point" alt="" src="assets/icons/hand-point.svg">
+    <span class="cursor-hint" id="cursorHint">grab to drag</span>
+  </div>
 
 <script src="js/data.js"></script>
 <script src="js/app.js"></script>
