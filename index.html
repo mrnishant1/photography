@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remy Shoots</title>
+  <meta name="description" content="Documenting emotion, movement and meaning. Since ©2016 — the photography portfolio of Remy.">
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="apple-touch-icon" href="assets/apple-icon.png">
+  <link rel="preload" href="assets/fonts/roboto-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="landing view-slider chrome-slider" id="landing">
+
+  <!-- views -->
+  <div class="view slider-view" id="v-slider"></div>
+  <div class="view grid-view" id="v-grid"></div>
+  <div class="view list-view" id="v-list"></div>
+  <div class="stage-vignette"></div>
+
+  <!-- slider ticker (bottom) -->
+  <div class="ticker" id="ticker">
+    <span class="caret caret-down"></span>
+    <div class="ticker-text">
+      <div class="mask"><p class="tick-name" id="tickName"></p></div>
+      <div class="mask"><p class="tick-meta" id="tickMeta"></p></div>
+    </div>
+    <div class="ticker-scale" id="tickerScale"><i class="scale-mid"></i></div>
+  </div>
+
+  <!-- grid edge tickers -->
+  <div class="edge edge-top" id="edgeTop"></div>
+  <div class="edge edge-bottom" id="edgeBottom"></div>
+  <div class="edge edge-left" id="edgeLeft"></div>
+  <div class="edge edge-right" id="edgeRight"></div>
+
+  <!-- list vertical caret -->
+  <span class="caret caret-left vcaret" id="vcaret"></span>
+
+  <!-- chrome -->
+  <header class="chrome">
+    <p class="logo"><a href="#/" class="roll" data-text="RS®"><span class="roll-inner"><span class="roll-face">RS<sup>®</sup></span><span class="roll-face" aria-hidden="true">RS<sup>®</sup></span></span></a></p>
+    <p class="tagline" id="tagline"></p>
+    <nav class="nav-right" aria-label="Primary">
+      <div class="nav-filters">
+        <span class="nav-caret" id="navCaret"></span>
+        <a href="#works" data-filter="all" class="is-current roll"><span class="roll-inner"><span class="roll-face">works(21)</span><span class="roll-face" aria-hidden="true">works(21)</span></span></a>
+        <div class="nav-drop">
+          <a href="#stills" data-filter="stills" class="roll"><span class="roll-inner"><span class="roll-face">stills(13)</span><span class="roll-face" aria-hidden="true">stills(13)</span></span></a>
+          <a href="#motion" data-filter="motion" class="roll"><span class="roll-inner"><span class="roll-face">motion(8)</span><span class="roll-face" aria-hidden="true">motion(8)</span></span></a>
+        </div>
+      </div>
+      <a href="#/about" class="nav-about roll" id="navAbout"><span class="roll-inner"><span class="roll-face">About</span><span class="roll-face" aria-hidden="true">About</span></span></a>
+      <a href="mailto:bookings@remyshoots.co.za" class="nav-contact roll"><span class="roll-inner"><span class="roll-face">contact</span><span class="roll-face" aria-hidden="true">contact</span></span></a>
+    </nav>
+    <button class="menu-btn" id="menuBtn" type="button">menu</button>
+  </header>
+
+  <!-- side meta (grid / list) -->
+  <div class="meta-slot meta-index"><div class="mask"><p class="meta" id="mIndex"></p></div></div>
+  <div class="meta-slot meta-name"><div class="mask"><p class="meta" id="mName"></p></div></div>
+  <div class="meta-slot meta-type"><div class="mask"><p class="meta" id="mType"></p></div></div>
+  <div class="meta-slot meta-tag"><div class="mask"><p class="meta" id="mTag"></p></div></div>
+
+  <!-- view toggle -->
+  <div class="view-toggle" id="viewToggle">
+    <button type="button" data-view="slider" class="is-active roll"><span class="roll-inner"><span class="roll-face">slider</span><span class="roll-face" aria-hidden="true">slider</span></span></button>
+    <button type="button" data-view="grid" class="roll"><span class="roll-inner"><span class="roll-face">grid</span><span class="roll-face" aria-hidden="true">grid</span></span></button>
+    <button type="button" data-view="list" class="roll"><span class="roll-inner"><span class="roll-face">list</span><span class="roll-face" aria-hidden="true">list</span></span></button>
+    <span class="toggle-caret" id="toggleCaret"></span>
+  </div>
+
+  <!-- footer chrome -->
+  <div class="trusted">
+    <span class="trusted-badge" id="badge"><img id="badgeImg" alt="" width="115" height="64"><span id="badgeText"></span></span>
+    <button type="button" class="fisheye-toggle roll" id="fisheye" aria-pressed="false"><span class="roll-inner"><span class="roll-face" data-label>fisheye:[off]</span><span class="roll-face" aria-hidden="true" data-label>fisheye:[off]</span></span></button>
+  </div>
+  <button type="button" class="sound-toggle roll" id="sound" aria-pressed="true"><span class="roll-inner"><span class="roll-face" data-label>sound:[on]</span><span class="roll-face" aria-hidden="true" data-label>sound:[on]</span></span></button>
+  <div class="hand-control"><button type="button" class="hand-toggle" disabled title="Webcam hand-gestures are not part of this clone">gestures:[n/a]</button></div>
+
+  <!-- custom cursor -->
+  <div class="gesture-cursor" id="cursor" aria-hidden="true">
+    <img class="cursor-hand c-open" alt="" src="assets/icons/hand-open.svg">
+    <img class="cursor-hand c-closed" alt="" src="assets/icons/hand-closed.svg">
+    <img class="cursor-hand c-point" alt="" src="assets/icons/hand-point.svg">
+    <span class="cursor-hint" id="cursorHint">grab to drag</span>
+  </div>
+
+  <!-- mobile menu -->
+  <div class="mobile-menu" id="mobileMenu">
+    <div class="menu-items">
+      <a href="#works" data-filter="all">works(21)</a>
+      <a href="#stills" data-filter="stills">stills(13)</a>
+      <a href="#motion" data-filter="motion">motion(8)</a>
+      <a href="#/about">About</a>
+      <a href="mailto:bookings@remyshoots.co.za">contact</a>
+    </div>
+  </div>
+</div>
+
+<!-- project detail -->
+<section class="detail" id="detail" aria-hidden="true">
+  <header class="detail-header">
+    <a href="#/" class="detail-logo">RS<sup>®</sup></a>
+    <div class="detail-title">
+      <p class="d-index" id="dIndex"></p>
+      <h1 id="dTitle"></h1>
+    </div>
+    <div class="detail-info" id="dInfo"></div>
+    <button class="detail-close roll" id="dClose" type="button"><span class="roll-inner"><span class="roll-face">close</span><span class="roll-face" aria-hidden="true">close</span></span></button>
+  </header>
+  <div class="detail-body" id="dBody"></div>
+  <footer class="detail-footer">
+    <button type="button" id="dPrev" class="roll"><span class="roll-inner"><span class="roll-face">&larr; prev</span><span class="roll-face" aria-hidden="true">&larr; prev</span></span></button>
+    <p id="dCount"></p>
+    <button type="button" id="dNext" class="roll"><span class="roll-inner"><span class="roll-face">next &rarr;</span><span class="roll-face" aria-hidden="true">next &rarr;</span></span></button>
+  </footer>
+</section>
+
+<!-- about -->
+<section class="about" id="about" aria-hidden="true">
+  <a href="#/" class="detail-logo">RS<sup>®</sup></a>
+  <button class="detail-close roll" id="aClose" type="button"><span class="roll-inner"><span class="roll-face">close</span><span class="roll-face" aria-hidden="true">close</span></span></button>
+  <div class="about-inner">
+    <p class="about-lead" id="aboutLead"></p>
+    <p class="about-label">trusted by</p>
+    <ul class="about-clients" id="aboutClients"></ul>
+    <p class="about-label">bookings</p>
+    <a class="about-mail" id="aboutMail"></a>
+  </div>
+</section>
+
+<script src="js/data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
