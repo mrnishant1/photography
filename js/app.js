@@ -469,7 +469,8 @@
       c.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; c.classList.add('is-on');
       if (landing.classList.contains('is-grabbing')) return;
       const over = e.target.closest && e.target.closest('a,button:not(:disabled),[data-tap]');
-      if (over) api.mode('point', 'pinch to click'); else api.mode('open');
+      if (e.target.closest && e.target.closest('.detail')) api.mode('open', 'ESC to close');
+      else if (over) api.mode('point', 'pinch to click'); else api.mode('open');
       c.classList.toggle('on-light', lightOn && !!(e.target.closest && e.target.closest('.detail')));
     });
     document.addEventListener('pointerleave', () => c.classList.remove('is-on'));
@@ -490,7 +491,7 @@
 
   
   const dStrip = $('#dStrip'), dInner = $('#dInner'), dMarker = $('#dMarker'), dCur = $('#dCur');
-  let figs = [], nextLock = 0, zoomUntil = 0;
+  let figs = [], nextLock = 0, zoomUntil = 0, zoomOutTimer = 0, zoomedFigure = null;
 
   function mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
@@ -570,7 +571,7 @@
         const img = new Image(); img.alt = ''; img.draggable = false;
         const ratio = ratios[(hash(p.slug) + k) % ratios.length];
         fig.style.aspectRatio = ratio; fig.appendChild(img); dInner.appendChild(fig); figs.push(fig);
-        if (p.images && p.images[k]) { img.onload = () => { fig.style.aspectRatio = img.naturalWidth / img.naturalHeight; }; img.src = p.images[k]; }
+        if (p.images && p.images[k]) { img.src = p.images[k]; }
         else setTimeout(() => { if (openSlug === p.slug) img.src = makeArt(p, k, Math.round(640 * ratio), 640); }, 120 + k * 60);
       }
     } else {
@@ -648,7 +649,60 @@
   }
 
   $('#dZoom').addEventListener('click', e => {
-    const on = detail.classList.toggle('is-zoom'); e.currentTarget.textContent = `zoom:[${on ? 'on' : 'off'}]`; zoomUntil = performance.now() + 900;
+    const on = !detail.classList.contains('is-zoom');
+    clearTimeout(zoomOutTimer);
+    detail.classList.remove('is-zooming-out');
+    if (on && figs.length) {
+      const center = strip.x + dStrip.clientWidth / 2;
+      const focused = figs.reduce((best, f) => Math.abs(f.offsetLeft + f.offsetWidth / 2 - center) < Math.abs(best.offsetLeft + best.offsetWidth / 2 - center) ? f : best, figs[0]);
+      zoomedFigure = focused;
+      [...dInner.children].forEach(node => {
+        node.classList.remove('zoom-before', 'zoom-after', 'is-focused');
+        if (node === focused) return;
+        node.classList.add((node.offsetLeft + node.offsetWidth / 2) < (focused.offsetLeft + focused.offsetWidth / 2) ? 'zoom-before' : 'zoom-after');
+      });
+      const startLeft = focused.offsetLeft;
+      const startTop = focused.offsetTop;
+      const startWidth = focused.offsetWidth;
+      const startHeight = focused.offsetHeight;
+      const image = $('img', focused);
+      const ratio = image && image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 2 / 3;
+      const targetWidth = Math.min(V.w, V.h * ratio);
+      const targetHeight = Math.min(V.h, V.w / ratio);
+      focused._zoomStart = { left: startLeft, width: startWidth, height: startHeight };
+      detail.classList.add('is-zoom');
+      focused.style.setProperty('--focus-left', `${startLeft}px`);
+      focused.style.setProperty('--focus-top', `${startTop}px`);
+      focused.style.setProperty('--focus-width', `${startWidth}px`);
+      focused.style.setProperty('--focus-height', `${startHeight}px`);
+      focused.classList.add('is-focused');
+      // Keep the selected frame stable when the zoom state is removed.
+      focused.style.animation = 'none';
+      focused.style.opacity = '1';
+      focused.style.transform = 'none';
+      requestAnimationFrame(() => {
+        focused.style.setProperty('--focus-left', `${strip.x + (V.w - targetWidth) / 2}px`);
+        focused.style.setProperty('--focus-top', `${(V.h - targetHeight) / 2 - dStrip.offsetTop}px`);
+        focused.style.setProperty('--focus-width', `${targetWidth}px`);
+        focused.style.setProperty('--focus-height', `${targetHeight}px`);
+      });
+    } else if (zoomedFigure) {
+      const focused = zoomedFigure;
+      detail.classList.remove('is-zoom'); detail.classList.add('is-zooming-out');
+      const start = focused._zoomStart || { left: focused.offsetLeft, width: focused.offsetWidth, height: focused.offsetHeight };
+      focused.style.setProperty('--focus-left', `${start.left}px`);
+      focused.style.setProperty('--focus-top', '0px');
+      focused.style.setProperty('--focus-width', `${start.width}px`);
+      focused.style.setProperty('--focus-height', `${start.height}px`);
+      zoomOutTimer = setTimeout(() => {
+        detail.classList.remove('is-zooming-out');
+        [...dInner.children].forEach(node => node.classList.remove('zoom-before', 'zoom-after', 'is-focused'));
+        ['--focus-left', '--focus-top', '--focus-width', '--focus-height'].forEach(prop => focused.style.removeProperty(prop));
+        zoomedFigure = null;
+      }, 800);
+    }
+    if (on) detail.classList.add('is-zoom');
+    e.currentTarget.textContent = `zoom:[${on ? 'on' : 'off'}]`; zoomUntil = performance.now() + 900;
   });
   $('#aClose').addEventListener('click', () => { location.hash = '#/'; });
   addEventListener('hashchange', route);
@@ -722,5 +776,36 @@
   setView('slider', true);
   setActive(0);
   route();
+  // Preload the first images before inviting the visitor in.
+  const entry = $('#entryScreen');
+  const initialImages = D.projects.slice(0, 6).map(p => (p.images && p.images[0]) || coverOf(p)).filter(Boolean);
+  let loaded = 0;
+  const startedAt = performance.now();
+  const updateEntryProgress = () => {
+    const target = initialImages.length ? loaded / initialImages.length : 1;
+    const timeProgress = clamp((performance.now() - startedAt) / 1100, 0, 1);
+    const shown = Math.min(target, timeProgress);
+    const pct = Math.round(shown * 100);
+    $('#loadPercent').textContent = `${pct}%`;
+    $('#loadTrack').style.setProperty('--progress', `${pct}%`);
+    if (pct === 100) {
+      const actions = $('#entryActions');
+      entry.classList.add('is-loaded'); actions.setAttribute('aria-hidden', 'false');
+      $('#enterSound').disabled = false; $('#enterMuted').disabled = false;
+    }
+    if (pct < 100) requestAnimationFrame(updateEntryProgress);
+  };
+  updateEntryProgress();
+  initialImages.forEach(src => { const img = new Image(); img.onload = img.onerror = () => { loaded++; }; img.src = src; });
+  const enter = withSound => {
+    state.sound = withSound;
+    const label = `sound:[${withSound ? 'on' : 'off'}]`;
+    $('#sound').setAttribute('aria-pressed', withSound); setLabel($('#sound'), label);
+    $('#dSound').setAttribute('aria-pressed', withSound); $('#dSound').textContent = label;
+    if (withSound) audio.unlock();
+    entry.classList.add('is-gone');
+  };
+  $('#enterSound').addEventListener('click', () => enter(true));
+  $('#enterMuted').addEventListener('click', () => enter(false));
   requestAnimationFrame(t => { last = t; frame(t); setTimeout(() => landing.classList.add('is-ready'), 60); });
 })();

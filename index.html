@@ -11,6 +11,17 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+<section class="entry-screen" id="entryScreen" aria-label="Welcome">
+  <div class="entry-content">
+    <h1 class="entry-title"><span>REMYSHOOTS<sup>®</sup></span></h1>
+    <p class="entry-tagline"><span>A boutique production studio with<br>unyielding passion for storytelling.</span></p>
+    <div class="entry-actions" id="entryActions" aria-hidden="true">
+      <button type="button" class="entry-with-sound" id="enterSound" disabled>Enter with sound</button>
+      <button type="button" class="entry-muted" id="enterMuted" disabled>[Enter without]</button>
+    </div>
+  </div>
+  <div class="entry-loader"><span id="loadPercent">0%</span><div class="load-track" id="loadTrack"><i id="loadProgress"></i><b id="loadMarker"></b></div></div>
+</section>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
   <filter id="lensFilter" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="917" color-interpolation-filters="sRGB">
     <feImage id="lensMap" x="0" y="0" width="1920" height="917" preserveAspectRatio="none" result="map"/>
