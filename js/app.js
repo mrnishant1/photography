@@ -499,7 +499,7 @@
   // and pushing past the end ("next project") opens the next project.
   const OVER = 160;
   class StripPan extends Pan {
-    constructor(el) { super(el, { axes: 'x', step: () => [1, 1], onTap: t => stripTap(t) }); this.block = 0; }
+    constructor(el) { super(el, { axes: 'x', step: () => [Math.min(V.w * .233, 446) + 1, 1], onTap: t => stripTap(t) }); this.block = 0; }
     max() { return Math.max(0, dInner.offsetWidth - dStrip.clientWidth); }
     wheel(e) {
       e.preventDefault();
@@ -526,9 +526,19 @@
         const was = this.x; this.x += this.vx * dt; this.vx *= Math.exp(-dt * 3.2); dirty = true;
         if (was <= max && this.x > max) { this.x = max; this.vx = 0; } else if (was >= 0 && this.x < 0) { this.x = 0; this.vx = 0; }
       } else this.vx = 0;
-      if (idle) {                       // spring back from the rubber band
-        const t = this.x > max ? max : this.x < 0 ? 0 : null;
-        if (t !== null) { this.x += (t - this.x) * (1 - Math.exp(-dt * 10)); if (Math.abs(t - this.x) < .3) this.x = t; dirty = true; }
+      if (idle) {
+        if (this.x > max || this.x < 0) { // spring back from the rubber band
+          const t = this.x > max ? max : 0;
+          this.x += (t - this.x) * (1 - Math.exp(-dt * 10));
+          if (Math.abs(t - this.x) < .3) this.x = t;
+          dirty = true;
+        } else if (Math.abs(this.vx) < 260) { // stick each frame at a project-sized step
+          const step = this.step()[0];
+          const target = clamp(Math.round(this.x / step) * step, 0, max);
+          const diff = target - this.x;
+          if (Math.abs(diff) > .15) { this.x += diff * (1 - Math.exp(-dt * 9)); dirty = true; }
+          else if (diff !== 0) { this.x = target; dirty = true; }
+        }
       }
     }
   }
