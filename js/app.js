@@ -85,7 +85,31 @@
     artCache.set(key, url);
     return url;
   }
-  const coverOf = p => (p.images && p.images[0]) || makeArt(p, 0, 360, 540);
+  // Cloudinary: ask for a resized copy instead of the multi-MB original (the #1 cause of lag).
+  const thumb = (u, w) => {
+    if (typeof u !== 'string' || !u.includes('res.cloudinary.com') || !u.includes('/upload/') || /\/w_\d+/.test(u)) return u;
+    return u.includes('/q_auto/') ? u.replace('/q_auto/', `/q_auto/w_${w},c_limit/`) : u.replace('/upload/', `/upload/w_${w},c_limit/`);
+  };
+  const coverOf = p => (p.images && p.images[0] && thumb(p.images[0], 800)) || makeArt(p, 0, 360, 540);
+  const imgCache = new Map();          // keeps decoded images alive so tiles never re-download / re-decode
+  function warm(src) {
+    let i = imgCache.get(src);
+    if (!i) { i = new Image(); i.decoding = 'async'; i.src = src; imgCache.set(src, i); i.decode && i.decode().catch(() => {}); }
+    return i;
+  }
+
+  // Tiles: grayscale/brightness are no longer CSS filters recomputed every frame.
+  // A static grayscale image sits under a colour image whose *opacity* is animated (GPU only),
+  // plus a black overlay for brightness.
+  const perfCss = document.createElement('style');
+  perfCss.textContent = `
+    .tile { will-change: transform, opacity; transform-origin: 0 0; contain: layout paint; backface-visibility: hidden; }
+    .tile img { position: absolute; inset: 0; }
+    .tile .tg { filter: grayscale(1); }
+    .tile .tc { opacity: 1; }
+    .tile .td { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+  `;
+  document.head.appendChild(perfCss);
 
   /* ------------------------------------------------------------------
    * Layout metrics
@@ -183,9 +207,18 @@
    * ---------------------------------------------------------------- */
   const items = () => state.list;
 
+  const pool = [];                       // recycled tile nodes (view switches reuse them instead of rebuilding)
+  function makeTile() {
+    const n = document.createElement('div'); n.className = 'tile';
+    const mkImg = cls => { const i = new Image(); i.alt = ''; i.draggable = false; i.decoding = 'async'; i.className = cls; return i; };
+    const g = mkImg('tg'), c = mkImg('tc'), d = document.createElement('i'); d.className = 'td';
+    n.append(g, c, d); n._g = g; n._c = c; n._d = d; n._src = '';
+    return n;
+  }
+
   class BaseView {
     constructor(el, opts) {
-      this.el = el; this.nodes = new Map();
+      this.el = el; this.nodes = new Map(); this.seen = new Set();
       this.pan = new Pan(el, { ...opts, onTap: t => this.tap(t) });
     }
     tap(target) {
@@ -195,22 +228,27 @@
     tile(key, idx) {
       let n = this.nodes.get(key);
       if (!n) {
-        n = document.createElement('div'); n.className = 'tile';
-        const img = new Image(); img.alt = ''; img.draggable = false; img.src = coverOf(items()[idx]);
-        n.appendChild(img); n.dataset.i = idx; n._f = ''; n._w = 0; n._o = 1;
+        n = pool.pop() || makeTile();
+        const src = coverOf(items()[idx]);
+        if (n._src !== src) { n._g.src = src; n._c.src = src; n._src = src; }
+        n.dataset.i = idx; n._w = 0; n._h = 0; n._o = -1; n._co = ''; n._do = '';
         this.el.appendChild(n); this.nodes.set(key, n);
       }
       return n;
     }
+    // w/h are the tile's real (final) size; `s` scales it, so resizing never triggers layout or image re-raster
     place(n, w, h, tx, ty, s, gray, bright, op = 1) {
       if (n._w !== w || n._h !== h) { n.style.width = w + 'px'; n.style.height = h + 'px'; n._w = w; n._h = h; }
       n.style.transform = `translate3d(${tx.toFixed(1)}px,${ty.toFixed(1)}px,0) scale(${s.toFixed(4)})`;
-      const f = `grayscale(${gray.toFixed(2)}) brightness(${bright.toFixed(2)})`;
-      if (f !== n._f) { n.style.filter = f; n._f = f; }
+      const co = (1 - gray).toFixed(2); if (co !== n._co) { n._c.style.opacity = co; n._co = co; }
+      const dm = (1 - bright).toFixed(2); if (dm !== n._do) { n._d.style.opacity = dm; n._do = dm; }
       if (op !== n._o) { n.style.opacity = op; n._o = op; }
     }
-    sweep(seen) { for (const [k, n] of this.nodes) if (!seen.has(k)) { n.remove(); this.nodes.delete(k); } }
-    clear() { this.nodes.forEach(n => n.remove()); this.nodes.clear(); }
+    sweep(seen) {
+      for (const [k, n] of this.nodes) if (!seen.has(k)) { n.remove(); this.nodes.delete(k); if (pool.length < 90) pool.push(n); }
+      seen.clear();
+    }
+    clear() { this.nodes.forEach(n => { n.remove(); if (pool.length < 90) pool.push(n); }); this.nodes.clear(); }
   }
 
   // Horizontal infinite slider
@@ -220,14 +258,14 @@
     centerOn(i) { this.pan.x = i * V.sw; this.pan.vx = 0; this.clear(); }
     render() {
       const n = items().length, W = V.sw, H = V.sh, x = this.pan.x, half = V.w / 2 + W;
-      const seen = new Set(), cs = Math.round(x / W);
+      const seen = this.seen, cs = Math.round(x / W);
       const s0 = Math.floor((x - half) / W), s1 = Math.ceil((x + half) / W);
       for (let s = s0; s <= s1; s++) {
         const d = s * W - x;
         const node = this.tile('s' + s, mod(s, n)); seen.add('s' + s);
         const c = clamp(1 - Math.abs(d) / W, 0, 1);
         const m = T.size(s === cs, W, H);
-        this.place(node, m.w, m.h, V.w / 2 + d - m.w / 2, (V.h - m.h) / 2, 1, 1 - c, .72 + .28 * c, m.op);
+        this.place(node, W, H, V.w / 2 + d - m.w / 2, (V.h - m.h) / 2, m.w / W, 1 - c, .72 + .28 * c, m.op);
       }
       this.sweep(seen);
       ui.scale(W, mod(V.w / 2 - x, W));
@@ -241,14 +279,14 @@
     centerOn(i) { this.pan.y = i * V.sh; this.pan.vy = 0; this.clear(); }
     render() {
       const n = items().length, W = V.sw, H = V.sh, y = this.pan.y, half = V.h / 2 + H;
-      const seen = new Set(), cs = Math.round(y / H);
+      const seen = this.seen, cs = Math.round(y / H);
       const s0 = Math.floor((y - half) / H), s1 = Math.ceil((y + half) / H);
       for (let s = s0; s <= s1; s++) {
         const d = s * H - y;
         const node = this.tile('s' + s, mod(s, n)); seen.add('s' + s);
         const c = clamp(1 - Math.abs(d) / H, 0, 1);
         const m = T.size(s === cs, W, H);
-        this.place(node, m.w, m.h, (V.w - m.w) / 2, V.h / 2 + d - m.h / 2, 1, 1 - c * .7, .5 + .5 * c, m.op);
+        this.place(node, W, H, (V.w - m.w) / 2, V.h / 2 + d - m.h / 2, m.w / W, 1 - c * .7, .5 + .5 * c, m.op);
       }
       this.sweep(seen);
       ui.edgeY(H, mod(V.h / 2 - y, H));
@@ -265,13 +303,13 @@
       const { x, y } = this.pan, cw = V.cw, ch = V.ch;
       const c0 = Math.round(x / cw), r0 = Math.round(y / ch);
       const nc = Math.ceil(V.w / 2 / cw) + 1, nr = Math.ceil(V.h / 2 / ch) + 1;
-      const seen = new Set();
+      const seen = this.seen;
       for (let c = c0 - nc; c <= c0 + nc; c++) for (let r = r0 - nr; r <= r0 + nr; r++) {
         const key = c + ',' + r, dx = c * cw - x, dy = r * ch - y;
         const node = this.tile(key, this.idx(c, r)); seen.add(key);
         const dist = Math.hypot(dx / cw, dy / ch), col = clamp(1 - dist, 0, 1);
         const m = T.size(c === c0 && r === r0, cw, ch);
-        this.place(node, m.w, m.h, V.w / 2 + dx - m.w / 2, V.h / 2 + dy - m.h / 2, 1, 1 - col, .4 + .6 * col, m.op);
+        this.place(node, cw, ch, V.w / 2 + dx - m.w / 2, V.h / 2 + dy - m.h / 2, m.w / cw, 1 - col, .4 + .6 * col, m.op);
       }
       this.sweep(seen);
       ui.edgeXY(cw, ch, mod(V.w / 2 - x, cw), mod(V.h / 2 - y, ch));
@@ -300,19 +338,33 @@
     badgeImg: $('#badgeImg'), badgeText: $('#badgeText')
   };
   const ui = {
-    scale(tw, bx) { el.scale.style.setProperty('--tw', tw + 'px'); el.scale.style.setProperty('--bx', bx + 'px'); },
-    edgeXY(tw, th, bx, by) {
-      [el.eT, el.eB].forEach(e => { e.style.setProperty('--tw', tw + 'px'); e.style.setProperty('--bx', bx + 'px'); });
-      [el.eL, el.eR].forEach(e => { e.style.setProperty('--th', th + 'px'); e.style.setProperty('--by', by + 'px'); });
+    k: {},
+    scale(tw, bx) {
+      const k = tw.toFixed(1) + '|' + bx.toFixed(1); if (this.k.s === k) return; this.k.s = k;
+      el.scale.style.setProperty('--tw', tw + 'px'); el.scale.style.setProperty('--bx', bx.toFixed(1) + 'px');
     },
-    edgeY(th, by) { [el.eL, el.eR].forEach(e => { e.style.setProperty('--th', th + 'px'); e.style.setProperty('--by', by + 'px'); }); }
+    edgeXY(tw, th, bx, by) {
+      const k = [tw, th, bx, by].map(v => v.toFixed(1)).join('|'); if (this.k.xy === k) return; this.k.xy = k;
+      [el.eT, el.eB].forEach(e => { e.style.setProperty('--tw', tw + 'px'); e.style.setProperty('--bx', bx.toFixed(1) + 'px'); });
+      [el.eL, el.eR].forEach(e => { e.style.setProperty('--th', th + 'px'); e.style.setProperty('--by', by.toFixed(1) + 'px'); });
+    },
+    edgeY(th, by) {
+      const k = th.toFixed(1) + '|' + by.toFixed(1); if (this.k.y === k) return; this.k.y = k;
+      [el.eL, el.eR].forEach(e => { e.style.setProperty('--th', th + 'px'); e.style.setProperty('--by', by.toFixed(1) + 'px'); });
+    }
   };
   const typeStr = p => `${p.type}[${p.count}]`;
 
+  // state updates instantly; the DOM text/badge only follows once scrolling settles for a moment
+  let textTimer = 0;
   function setActive(i) {
-    const p = items()[i]; if (!p) return;
-    const first = state.active === i && !$('#tickName').textContent;
+    if (!items()[i]) return;
     state.active = i;
+    clearTimeout(textTimer);
+    if (!$('#tickName').textContent) applyText(i); else textTimer = setTimeout(() => applyText(state.active), 80);
+  }
+  function applyText(i) {
+    const p = items()[i]; if (!p) return;
     swapText($('#tickName'), p.name);
     swapText($('#tickMeta'), `${typeStr(p)} • ${p.tag}`);
     swapText($('#mIndex'), pad2(i + 1) + '.');
@@ -338,7 +390,8 @@
     landing.classList.remove('view-slider', 'view-grid', 'view-list', 'chrome-slider', 'chrome-grid', 'chrome-list');
     landing.classList.add('view-' + v, 'chrome-' + v);
     views[v].centerOn(state.active);
-    prevView = from === views[v] ? null : from; clearTimeout(prevTimer); prevTimer = setTimeout(() => { prevView = null; }, 800);
+    prevView = from === views[v] ? null : from; clearTimeout(prevTimer);
+    prevTimer = setTimeout(() => { const pv = prevView; prevView = null; if (pv && pv !== views[state.view]) pv.clear(); }, 900);
     $$('#viewToggle button').forEach(b => b.classList.toggle('is-active', b.dataset.view === v));
     placeToggleCaret(); dirty = true;
   }
@@ -465,9 +518,11 @@
     if (!fine) return api;
     document.body.classList.add('has-cursor');
     c.dataset.mode = 'open';
+    let lt = null;
     addEventListener('pointermove', e => {
       c.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; c.classList.add('is-on');
-      if (landing.classList.contains('is-grabbing')) return;
+      if (landing.classList.contains('is-grabbing')) { lt = null; return; }
+      if (e.target === lt) return; lt = e.target;
       const over = e.target.closest && e.target.closest('a,button:not(:disabled),[data-tap]');
       if (e.target.closest && e.target.closest('.detail')) api.mode('open', 'ESC to close');
       else if (over) api.mode('point', 'pinch to click'); else api.mode('open');
@@ -481,7 +536,7 @@
    * Project detail (stills strip / motion player)
    * ---------------------------------------------------------------- */
   const detail = $('#detail'), about = $('#about');
-  let openSlug = null, clock = 0, openTimer = 0;
+  let openSlug = null, clock = 0, openTimer = 0, hideTimer = 0;
 
   function openProject(i, tile) {
     const p = items()[i]; if (!p) return;
@@ -500,7 +555,7 @@
   const OVER = 160;
   class StripPan extends Pan {
     constructor(el) { super(el, { axes: 'x', step: () => [Math.min(V.w * .233, 446) + 1, 1], onTap: t => stripTap(t) }); this.block = 0; }
-    max() { return Math.max(0, dInner.offsetWidth - dStrip.clientWidth); }
+    max() { return sc.max; }
     wheel(e) {
       e.preventDefault();
       const now = performance.now(), max = this.max();
@@ -542,7 +597,13 @@
       }
     }
   }
+  const sc = { max: 0, lefts: [], cur: '' };   // cached layout numbers: no layout reads inside the frame loop
+  function measure() {
+    sc.max = Math.max(0, dInner.offsetWidth - dStrip.clientWidth);
+    sc.lefts = figs.map(f => f.offsetLeft);
+  }
   const strip = new StripPan(dStrip);
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { measure(); dirty = true; }); ro.observe(dInner); ro.observe(dStrip); }
 
   function stripTap(t) {
     const e = t.closest && t.closest('.end-panel'); if (!e) return;
@@ -562,8 +623,8 @@
     const dx = x < 0 ? x * .35 : x > max ? max + (x - max) * .35 : x;      // rubber band
     dInner.style.transform = `translate3d(${-dx}px,0,0)`;
     dMarker.style.transform = `translateX(${(max > 0 ? clamp(dx / max, 0, 1) : 1) * (V.w - 16)}px)`;
-    let c = 0; for (const f of figs) if (f.offsetLeft - dx < V.w / 2) c++;
-    dCur.textContent = pad2(Math.max(1, c));
+    let c = 0; for (const l of sc.lefts) if (l - dx < V.w / 2) c++;
+    const t = pad2(Math.max(1, c)); if (t !== sc.cur) { dCur.textContent = t; sc.cur = t; }
   }
 
   function buildDetail(p) {
@@ -574,14 +635,13 @@
     clearInterval(clock); dInner.innerHTML = ''; figs = [];
 
     if (p.type === 'stills') {
-      const ratios = [2 / 3, 3 / 2, 4 / 5, 2 / 3, 1, 3 / 2, 4 / 5, 2 / 3];
+      const ratio = 2 / 3;                       // every photo gets the same frame
       const n = (p.images && p.images.length) || +p.count || 8;
       for (let k = 0; k < n; k++) {
         const fig = mk('figure'); fig.style.animationDelay = (.2 + k * .06) + 's';
-        const img = new Image(); img.alt = ''; img.draggable = false;
-        const ratio = ratios[(hash(p.slug) + k) % ratios.length];
+        const img = new Image(); img.alt = ''; img.draggable = false; img.decoding = 'async';
         fig.style.aspectRatio = ratio; fig.appendChild(img); dInner.appendChild(fig); figs.push(fig);
-        if (p.images && p.images[k]) { img.src = p.images[k]; }
+        if (p.images && p.images[k]) { img.src = thumb(p.images[k], 1200); img.dataset.full = thumb(p.images[k], 2400); }
         else setTimeout(() => { if (openSlug === p.slug) img.src = makeArt(p, k, Math.round(640 * ratio), 640); }, 120 + k * 60);
       }
     } else {
@@ -611,7 +671,7 @@
     }
     dInner.appendChild(end);
 
-    $('#dTot').textContent = pad2(figs.length);
+    $('#dTot').textContent = pad2(figs.length); measure();
     strip.x = 0; strip.vx = 0; strip.block = 0; snd.view = null; dirty = true;
   }
 
@@ -626,6 +686,7 @@
     if (wasOpen) return;
     // landing fades out to black, then the project page fades in
     landing.classList.add('is-leaving');
+    clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (openSlug) landing.style.visibility = 'hidden'; }, 1100);
     clearTimeout(openTimer);
     openTimer = setTimeout(() => detail.classList.add('is-open'), 480);
   }
@@ -636,7 +697,7 @@
       if (i >= 0) { state.active = i; views[state.view].centerOn(i); setActive(i); }
       openSlug = null; clearInterval(clock);
     }
-    clearTimeout(openTimer);
+    clearTimeout(openTimer); clearTimeout(hideTimer); landing.style.visibility = '';
     cursor.light(false); detail.classList.remove('is-zoom'); $('#dZoom').textContent = 'zoom:[off]';
     landing.classList.remove('is-leaving');
     detail.classList.remove('is-open'); detail.setAttribute('aria-hidden', 'true');
@@ -676,6 +737,9 @@
       const startWidth = focused.offsetWidth;
       const startHeight = focused.offsetHeight;
       const image = $('img', focused);
+      if (image && image.dataset.full && image.src !== image.dataset.full) {   // sharper copy only while zoomed
+        const big = new Image(); big.decoding = 'async'; big.onload = () => { if (zoomedFigure === focused) image.src = big.src; }; big.src = image.dataset.full;
+      }
       const ratio = image && image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 2 / 3;
       const targetWidth = Math.min(V.w, V.h * ratio);
       const targetHeight = Math.min(V.h, V.w / ratio);
@@ -772,13 +836,18 @@
     } else if (state.lens !== state.lensTarget) { state.lens = state.lensTarget; landing.style.setProperty('--lens-amount', state.lens); lens.apply(state.lens); dirty = true; }
     if (dirty) {
       dirty = false;
-      cur.render(); if (prevView) prevView.render(); if (openSlug) renderStrip();
-      const a = cur.activeIndex(); if (a !== state.active) setActive(a);
+      if (openSlug) renderStrip();
+      else { cur.render(); if (prevView) prevView.render(); const a = cur.activeIndex(); if (a !== state.active) setActive(a); }
     }
     requestAnimationFrame(frame);
   }
 
-  addEventListener('resize', () => { metrics(); if (lens.built) lens.build(); Object.values(views).forEach(v => v.nodes.forEach(n => (n._w = 0))); views[state.view].centerOn(state.active); });
+  let resizeTimer = 0;
+  addEventListener('resize', () => {
+    metrics(); Object.values(views).forEach(v => v.nodes.forEach(n => (n._w = 0))); dirty = true;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (lens.built) lens.build(); measure(); }, 150);
+  });
   document.fonts && document.fonts.ready.then(() => { placeToggleCaret(); placeNavCaret(); });
 
   metrics();
@@ -806,7 +875,8 @@
     if (pct < 100) requestAnimationFrame(updateEntryProgress);
   };
   updateEntryProgress();
-  initialImages.forEach(src => { const img = new Image(); img.onload = img.onerror = () => { loaded++; }; img.src = src; });
+  initialImages.forEach(src => { const img = warm(src); if (img.complete) loaded++; else img.addEventListener('load', () => loaded++, { once: true }), img.addEventListener('error', () => loaded++, { once: true }); });
+  setTimeout(() => D.projects.slice(6).forEach(p => warm(coverOf(p))), 400);   // the rest load quietly in the background
   const enter = withSound => {
     state.sound = withSound;
     const label = `sound:[${withSound ? 'on' : 'off'}]`;
