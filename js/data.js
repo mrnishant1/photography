@@ -12,7 +12,7 @@
  */
 
 window.REMY = {
-  email: "bookings@remyshoots.co.za",
+  email: "bookings@PRABHAT INDOLIA.co.za",
   tagline: ["documenting emotion,", "movement and meaning."],
   clients: [
     // "Under Armour",
@@ -37,7 +37,7 @@ window.REMY = {
     // "Fujifilm",
   ],
   // Shown at the end of the LAST project (instead of "next project"). Write anything you like.
-  end: { label: "the end", title: "thank you", sub: "say hello: bookings@remyshoots.co.za", href: "mailto:bookings@remyshoots.co.za" },
+  end: { label: "the end", title: "thank you", sub: "say hello: bookings@PRABHAT INDOLIA.co.za", href: "mailto:bookings@PRABHAT INDOLIA.co.za" },
   about: "Model — Agra's Best PC Editor. Golden face tier rating. All posts are real, not AI. Local roots, Hollywood standards.",
   // projects: [
   //   {images:["https://i.pinimg.com/1200x/cd/de/cd/cddecde8a405bbc9f83765d2da2e04b6.jpg"], slug: 'totalsports-womens-race',      name: "TotalSports Women's Race",      type: 'stills', tag: 'Events',    client: 'Totalsports',  count: 9,  year: 2025, hue: 355 },
